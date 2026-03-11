@@ -1,0 +1,101 @@
+version: "3.9"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Invoice OCR Extractor — Docker Compose
+#
+# Services:
+#   redis   — Message broker + Celery result backend
+#   web     — FastAPI application server (Uvicorn)
+#   worker  — Celery OCR processing worker
+#   nginx   — Reverse proxy (public-facing, port 80)
+# ─────────────────────────────────────────────────────────────────────────────
+
+x-app-base: &app-base
+  build:
+    context: .
+    dockerfile: docker/Dockerfile
+  volumes:
+    # Shared storage so web and worker can both read/write files
+    - invoice_uploads:/app/storage/uploads
+    - invoice_outputs:/app/storage/outputs
+  environment:
+    PYTHONPATH:            /app
+    REDIS_URL:             redis://redis:6379/0
+    UPLOAD_DIR:            storage/uploads
+    OUTPUT_DIR:            storage/outputs
+    MAX_UPLOAD_SIZE_MB:    "20"
+    LOG_LEVEL:             INFO
+    OCR_USE_GPU:           "false"
+    OCR_LANGUAGE:          en
+    PDF_DPI:               "300"
+  depends_on:
+    redis:
+      condition: service_healthy
+  restart: unless-stopped
+
+services:
+
+  # ── Redis ───────────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: invoice_redis
+    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
+    ports:
+      - "6379:6379"          # Expose for local debugging (remove in prod)
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  # ── FastAPI Web Server ───────────────────────────────────────────────────────
+  web:
+    <<: *app-base
+    container_name: invoice_web
+    command: >
+      uvicorn app.main:app
+        --host 0.0.0.0
+        --port 8000
+        --workers 2
+        --log-level info
+    expose:
+      - "8000"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/docs"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # ── Celery Worker ────────────────────────────────────────────────────────────
+  worker:
+    <<: *app-base
+    container_name: invoice_worker
+    command: >
+      celery -A workers.worker.celery_app worker
+        --loglevel=info
+        --concurrency=1
+        --queues=celery
+        --hostname=worker@%h
+    # Workers don't need an exposed port
+
+  # ── Nginx ────────────────────────────────────────────────────────────────────
+  nginx:
+    image: nginx:alpine
+    container_name: invoice_nginx
+    ports:
+      - "80:80"
+    volumes:
+      - ./docker/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      web:
+        condition: service_healthy
+    restart: unless-stopped
+
+# ─────────────────────────────────────────────────────────────────────────────
+volumes:
+  redis_data:
+  invoice_uploads:
+  invoice_outputs:

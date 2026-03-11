@@ -1,0 +1,809 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Invoice OCR Extractor</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:        #0d0f12;
+      --surface:   #141720;
+      --panel:     #1a1e2b;
+      --border:    #2a2f3e;
+      --accent:    #00d4aa;
+      --accent2:   #0099ff;
+      --warn:      #ff6b35;
+      --text:      #e8eaf0;
+      --muted:     #6b7280;
+      --mono:      'Space Mono', monospace;
+      --sans:      'DM Sans', sans-serif;
+    }
+
+    html, body {
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 15px;
+      line-height: 1.6;
+    }
+
+    /* ── Grid noise texture overlay ── */
+    body::before {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background-image:
+        linear-gradient(rgba(0,212,170,.03) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(0,212,170,.03) 1px, transparent 1px);
+      background-size: 40px 40px;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .layout {
+      position: relative;
+      z-index: 1;
+      min-height: 100vh;
+      display: grid;
+      grid-template-rows: auto 1fr auto;
+    }
+
+    /* ── Header ── */
+    header {
+      border-bottom: 1px solid var(--border);
+      padding: 18px 40px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      background: rgba(20,23,32,.9);
+      backdrop-filter: blur(12px);
+    }
+
+    .logo-mark {
+      width: 36px; height: 36px;
+      background: linear-gradient(135deg, var(--accent), var(--accent2));
+      border-radius: 6px;
+      display: grid;
+      place-items: center;
+      font-family: var(--mono);
+      font-weight: 700;
+      font-size: 14px;
+      color: #000;
+      flex-shrink: 0;
+    }
+
+    .brand {
+      font-family: var(--mono);
+      font-size: 13px;
+      letter-spacing: .08em;
+      color: var(--muted);
+    }
+
+    .brand strong {
+      display: block;
+      font-size: 15px;
+      color: var(--text);
+      letter-spacing: .04em;
+    }
+
+    .header-badge {
+      margin-left: auto;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--accent);
+      border: 1px solid var(--accent);
+      padding: 3px 10px;
+      border-radius: 20px;
+      letter-spacing: .06em;
+      opacity: .75;
+    }
+
+    /* ── Main ── */
+    main {
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      padding: 48px 24px 80px;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 680px;
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+
+    /* ── Section label ── */
+    .section-label {
+      font-family: var(--mono);
+      font-size: 11px;
+      letter-spacing: .12em;
+      color: var(--accent);
+      text-transform: uppercase;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .section-label::after {
+      content: '';
+      flex: 1;
+      height: 1px;
+      background: var(--border);
+    }
+
+    /* ── Upload card ── */
+    .upload-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+
+    .drop-zone {
+      position: relative;
+      padding: 52px 32px;
+      text-align: center;
+      cursor: pointer;
+      transition: background .2s;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .drop-zone:hover,
+    .drop-zone.dragover {
+      background: rgba(0,212,170,.04);
+    }
+
+    .drop-zone input[type="file"] {
+      position: absolute;
+      inset: 0;
+      opacity: 0;
+      cursor: pointer;
+      width: 100%;
+      height: 100%;
+    }
+
+    .drop-icon {
+      width: 56px; height: 56px;
+      margin: 0 auto 16px;
+      border: 2px dashed var(--border);
+      border-radius: 12px;
+      display: grid;
+      place-items: center;
+      transition: border-color .2s, transform .2s;
+    }
+
+    .drop-zone:hover .drop-icon,
+    .drop-zone.dragover .drop-icon {
+      border-color: var(--accent);
+      transform: scale(1.05);
+    }
+
+    .drop-icon svg { stroke: var(--muted); transition: stroke .2s; }
+    .drop-zone:hover .drop-icon svg,
+    .drop-zone.dragover .drop-icon svg { stroke: var(--accent); }
+
+    .drop-headline {
+      font-size: 16px;
+      font-weight: 500;
+      color: var(--text);
+      margin-bottom: 6px;
+    }
+
+    .drop-sub {
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .file-info {
+      display: none;
+      margin-top: 14px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px 14px;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--accent);
+      text-align: left;
+    }
+
+    .file-info.visible { display: flex; gap: 10px; align-items: center; }
+
+    .card-footer {
+      padding: 16px 20px;
+      display: flex;
+      gap: 12px;
+      align-items: center;
+    }
+
+    /* ── Button ── */
+    .btn {
+      font-family: var(--mono);
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: .06em;
+      padding: 11px 24px;
+      border-radius: 6px;
+      border: none;
+      cursor: pointer;
+      transition: all .15s;
+      text-transform: uppercase;
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, var(--accent), var(--accent2));
+      color: #000;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      filter: brightness(1.1);
+      transform: translateY(-1px);
+    }
+
+    .btn-primary:disabled {
+      opacity: .4;
+      cursor: not-allowed;
+    }
+
+    .btn-ghost {
+      background: transparent;
+      color: var(--muted);
+      border: 1px solid var(--border);
+    }
+    .btn-ghost:hover { color: var(--text); border-color: var(--text); }
+
+    .size-hint {
+      margin-left: auto;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    /* ── Progress panel ── */
+    .progress-panel {
+      display: none;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 24px 28px;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .progress-panel.visible { display: flex; }
+
+    .progress-header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .spinner {
+      width: 20px; height: 20px;
+      border: 2px solid var(--border);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin .7s linear infinite;
+      flex-shrink: 0;
+    }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .progress-title {
+      font-family: var(--mono);
+      font-size: 13px;
+      color: var(--text);
+    }
+
+    .job-id-display {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 2px 8px;
+      display: inline-block;
+    }
+
+    /* Step tracker */
+    .steps {
+      display: flex;
+      gap: 0;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      overflow: hidden;
+    }
+
+    .step {
+      flex: 1;
+      padding: 9px 4px;
+      text-align: center;
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: .05em;
+      color: var(--muted);
+      border-right: 1px solid var(--border);
+      text-transform: uppercase;
+      transition: background .3s, color .3s;
+    }
+    .step:last-child { border-right: none; }
+    .step.active { background: rgba(0,212,170,.1); color: var(--accent); }
+    .step.done { background: rgba(0,212,170,.05); color: var(--accent); opacity: .6; }
+
+    /* ── Result panel ── */
+    .result-panel {
+      display: none;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+
+    .result-panel.visible { display: block; }
+
+    .result-banner {
+      background: linear-gradient(135deg, rgba(0,212,170,.12), rgba(0,153,255,.08));
+      border-bottom: 1px solid var(--border);
+      padding: 20px 28px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .result-icon {
+      width: 40px; height: 40px;
+      background: rgba(0,212,170,.15);
+      border: 1px solid var(--accent);
+      border-radius: 8px;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .result-text h3 {
+      font-size: 15px;
+      font-weight: 600;
+      margin-bottom: 2px;
+    }
+
+    .result-text p {
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .result-text span { color: var(--accent); font-family: var(--mono); }
+
+    .result-actions {
+      padding: 16px 20px;
+      display: flex;
+      gap: 12px;
+    }
+
+    /* ── Error panel ── */
+    .error-panel {
+      display: none;
+      background: var(--surface);
+      border: 1px solid rgba(255,107,53,.3);
+      border-radius: 10px;
+      padding: 20px 24px;
+      gap: 12px;
+      align-items: flex-start;
+    }
+
+    .error-panel.visible { display: flex; }
+
+    .error-dot {
+      width: 8px; height: 8px;
+      background: var(--warn);
+      border-radius: 50%;
+      margin-top: 6px;
+      flex-shrink: 0;
+    }
+
+    .error-text { font-size: 14px; color: #fda080; }
+    .error-text strong { color: var(--warn); display: block; margin-bottom: 3px; }
+
+    /* ── Pipeline diagram ── */
+    .pipeline {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 20px 24px;
+    }
+
+    .pipeline-title {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      margin-bottom: 14px;
+    }
+
+    .pipeline-steps {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+
+    .p-step {
+      font-family: var(--mono);
+      font-size: 11px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 5px 10px;
+      color: var(--muted);
+    }
+
+    .p-arrow {
+      font-size: 10px;
+      color: var(--border);
+    }
+
+    /* ── Footer ── */
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 14px 40px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .footer-left {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .footer-right {
+      display: flex;
+      gap: 18px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .footer-right a {
+      color: var(--muted);
+      text-decoration: none;
+      font-family: var(--mono);
+      font-size: 11px;
+    }
+    .footer-right a:hover { color: var(--accent); }
+  </style>
+</head>
+<body>
+<div class="layout">
+
+  <header>
+    <div class="logo-mark">OCR</div>
+    <div class="brand">
+      <strong>Invoice Extractor</strong>
+      PDF → Excel Pipeline
+    </div>
+    <span class="header-badge">v1.0.0</span>
+  </header>
+
+  <main>
+    <div class="container">
+
+      <div class="section-label">01 — Upload Invoice</div>
+
+      <!-- Upload Card -->
+      <div class="upload-card">
+        <div class="drop-zone" id="dropZone">
+          <input type="file" id="fileInput" accept=".pdf" />
+          <div class="drop-icon">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="17 8 12 3 7 8"/>
+              <line x1="12" y1="3" x2="12" y2="15"/>
+            </svg>
+          </div>
+          <div class="drop-headline">Drop your PDF invoice here</div>
+          <div class="drop-sub">or click to browse files</div>
+          <div class="file-info" id="fileInfo">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+              <polyline points="14 2 14 8 20 8"/>
+            </svg>
+            <span id="fileName">—</span>
+            <span id="fileSize" style="margin-left:auto;opacity:.6"></span>
+          </div>
+        </div>
+        <div class="card-footer">
+          <button class="btn btn-primary" id="uploadBtn" disabled>
+            Process Invoice
+          </button>
+          <button class="btn btn-ghost" id="resetBtn" style="display:none">
+            Reset
+          </button>
+          <span class="size-hint">Max 20 MB · PDF only</span>
+        </div>
+      </div>
+
+      <!-- Progress -->
+      <div class="section-label" id="progressLabel" style="display:none">02 — Processing</div>
+
+      <div class="progress-panel" id="progressPanel">
+        <div class="progress-header">
+          <div class="spinner" id="spinner"></div>
+          <span class="progress-title" id="progressTitle">Uploading file…</span>
+          <span class="job-id-display" id="jobIdDisplay" style="display:none"></span>
+        </div>
+        <div class="steps">
+          <div class="step" id="step-upload">Upload</div>
+          <div class="step" id="step-ocr">OCR</div>
+          <div class="step" id="step-parse">Parse</div>
+          <div class="step" id="step-excel">Excel</div>
+          <div class="step" id="step-done">Done</div>
+        </div>
+      </div>
+
+      <!-- Result -->
+      <div class="section-label" id="resultLabel" style="display:none">03 — Result</div>
+
+      <div class="result-panel" id="resultPanel">
+        <div class="result-banner">
+          <div class="result-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#00d4aa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="20 6 9 17 4 12"/>
+            </svg>
+          </div>
+          <div class="result-text">
+            <h3>Extraction Complete</h3>
+            <p>Found <span id="itemCount">—</span> line items · Ready to download</p>
+          </div>
+        </div>
+        <div class="result-actions">
+          <button class="btn btn-primary" id="downloadBtn">
+            ↓ Download Excel
+          </button>
+          <button class="btn btn-ghost" id="newUploadBtn">
+            Process Another
+          </button>
+        </div>
+      </div>
+
+      <!-- Error -->
+      <div class="error-panel" id="errorPanel">
+        <div class="error-dot"></div>
+        <div class="error-text">
+          <strong>Processing Failed</strong>
+          <span id="errorMessage">An unexpected error occurred.</span>
+        </div>
+      </div>
+
+      <!-- Pipeline diagram -->
+      <div class="pipeline">
+        <div class="pipeline-title">Processing Pipeline</div>
+        <div class="pipeline-steps">
+          <span class="p-step">PDF Upload</span>
+          <span class="p-arrow">→</span>
+          <span class="p-step">pdf2image</span>
+          <span class="p-arrow">→</span>
+          <span class="p-step">OpenCV</span>
+          <span class="p-arrow">→</span>
+          <span class="p-step">PaddleOCR</span>
+          <span class="p-arrow">→</span>
+          <span class="p-step">Regex Parser</span>
+          <span class="p-arrow">→</span>
+          <span class="p-step">Excel Export</span>
+        </div>
+      </div>
+
+    </div>
+  </main>
+
+  <footer>
+    <span class="footer-left">Invoice OCR Extractor · FastAPI + PaddleOCR</span>
+    <div class="footer-right">
+      <a href="/docs">API Docs</a>
+      <a href="/redoc">ReDoc</a>
+    </div>
+  </footer>
+
+</div>
+
+<script>
+  const fileInput   = document.getElementById('fileInput');
+  const dropZone    = document.getElementById('dropZone');
+  const fileInfo    = document.getElementById('fileInfo');
+  const fileName    = document.getElementById('fileName');
+  const fileSize    = document.getElementById('fileSize');
+  const uploadBtn   = document.getElementById('uploadBtn');
+  const resetBtn    = document.getElementById('resetBtn');
+  const progressPanel = document.getElementById('progressPanel');
+  const progressLabel = document.getElementById('progressLabel');
+  const progressTitle = document.getElementById('progressTitle');
+  const jobIdDisplay  = document.getElementById('jobIdDisplay');
+  const spinner       = document.getElementById('spinner');
+  const resultPanel   = document.getElementById('resultPanel');
+  const resultLabel   = document.getElementById('resultLabel');
+  const itemCount     = document.getElementById('itemCount');
+  const downloadBtn   = document.getElementById('downloadBtn');
+  const newUploadBtn  = document.getElementById('newUploadBtn');
+  const errorPanel    = document.getElementById('errorPanel');
+  const errorMessage  = document.getElementById('errorMessage');
+
+  let currentJobId  = null;
+  let pollInterval  = null;
+
+  // ── Drag & drop ────────────────────────────────────────────────────────────
+  dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('dragover'); });
+  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+  dropZone.addEventListener('drop', e => {
+    e.preventDefault();
+    dropZone.classList.remove('dragover');
+    const f = e.dataTransfer.files[0];
+    if (f) handleFile(f);
+  });
+
+  fileInput.addEventListener('change', () => {
+    if (fileInput.files[0]) handleFile(fileInput.files[0]);
+  });
+
+  function handleFile(f) {
+    if (!f.name.toLowerCase().endsWith('.pdf')) {
+      showError('Only PDF files are supported.');
+      return;
+    }
+    fileName.textContent = f.name;
+    fileSize.textContent = formatBytes(f.size);
+    fileInfo.classList.add('visible');
+    uploadBtn.disabled = false;
+    resetBtn.style.display = 'inline-block';
+    hideError();
+  }
+
+  // ── Upload ─────────────────────────────────────────────────────────────────
+  uploadBtn.addEventListener('click', async () => {
+    const f = fileInput.files[0];
+    if (!f) return;
+
+    uploadBtn.disabled = true;
+    resetBtn.style.display = 'none';
+    showProgress();
+    setStep('step-upload');
+    progressTitle.textContent = 'Uploading file…';
+
+    const form = new FormData();
+    form.append('file', f);
+
+    try {
+      const res = await fetch('/upload', { method: 'POST', body: form });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.detail || 'Upload failed.');
+      }
+      const data = await res.json();
+      currentJobId = data.job_id;
+      jobIdDisplay.textContent = 'JOB ' + data.job_id.slice(0, 8).toUpperCase();
+      jobIdDisplay.style.display = 'inline-block';
+      setStep('step-ocr');
+      progressTitle.textContent = 'Running OCR…';
+      pollInterval = setInterval(pollStatus, 2500);
+    } catch (e) {
+      showError(e.message);
+      hideProgress();
+    }
+  });
+
+  // ── Poll status ────────────────────────────────────────────────────────────
+  async function pollStatus() {
+    if (!currentJobId) return;
+    try {
+      const res  = await fetch('/status/' + currentJobId);
+      const data = await res.json();
+
+      if (data.status === 'processing') {
+        setStep('step-parse');
+        progressTitle.textContent = 'Parsing invoice rows…';
+      }
+
+      if (data.status === 'done') {
+        clearInterval(pollInterval);
+        setStep('step-excel');
+        progressTitle.textContent = 'Generating Excel…';
+        await sleep(600);
+        setStep('step-done');
+        await sleep(400);
+        hideProgress();
+        showResult(data.item_count ?? '?');
+      }
+
+      if (data.status === 'failed') {
+        clearInterval(pollInterval);
+        hideProgress();
+        showError(data.error || 'Processing failed. Please try another file.');
+      }
+    } catch (_) { /* network blip — keep polling */ }
+  }
+
+  // ── Download ───────────────────────────────────────────────────────────────
+  downloadBtn.addEventListener('click', () => {
+    if (currentJobId) window.location.href = '/download/' + currentJobId;
+  });
+
+  newUploadBtn.addEventListener('click', resetAll);
+  resetBtn.addEventListener('click', resetAll);
+
+  // ── Helpers ────────────────────────────────────────────────────────────────
+  function showProgress() {
+    progressLabel.style.display = '';
+    progressPanel.classList.add('visible');
+    resultPanel.classList.remove('visible');
+    resultLabel.style.display = 'none';
+    errorPanel.classList.remove('visible');
+  }
+
+  function hideProgress() {
+    progressPanel.classList.remove('visible');
+    progressLabel.style.display = 'none';
+    spinner.style.display = 'none';
+  }
+
+  function showResult(count) {
+    resultLabel.style.display = '';
+    resultPanel.classList.add('visible');
+    itemCount.textContent = count;
+  }
+
+  function showError(msg) {
+    errorPanel.classList.add('visible');
+    errorMessage.textContent = msg;
+    uploadBtn.disabled = false;
+  }
+
+  function hideError() {
+    errorPanel.classList.remove('visible');
+  }
+
+  function setStep(activeId) {
+    const ids = ['step-upload','step-ocr','step-parse','step-excel','step-done'];
+    const activeIdx = ids.indexOf(activeId);
+    ids.forEach((id, i) => {
+      const el = document.getElementById(id);
+      el.classList.remove('active','done');
+      if (i < activeIdx) el.classList.add('done');
+      else if (i === activeIdx) el.classList.add('active');
+    });
+  }
+
+  function resetAll() {
+    clearInterval(pollInterval);
+    currentJobId = null;
+    fileInput.value = '';
+    fileInfo.classList.remove('visible');
+    uploadBtn.disabled = true;
+    resetBtn.style.display = 'none';
+    hideProgress();
+    resultPanel.classList.remove('visible');
+    resultLabel.style.display = 'none';
+    hideError();
+    spinner.style.display = '';
+    jobIdDisplay.style.display = 'none';
+    ['step-upload','step-ocr','step-parse','step-excel','step-done'].forEach(id => {
+      document.getElementById(id).classList.remove('active','done');
+    });
+  }
+
+  function formatBytes(b) {
+    if (b < 1024) return b + ' B';
+    if (b < 1048576) return (b/1024).toFixed(1) + ' KB';
+    return (b/1048576).toFixed(1) + ' MB';
+  }
+
+  function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+</script>
+</body>
+</html>
